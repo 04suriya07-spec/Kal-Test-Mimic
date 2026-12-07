@@ -75,9 +75,9 @@ export default function AdminShell({ children }) {
       {storage && !storage.recordings && (
         <div className="wrap" style={{ paddingBottom: 0 }}>
           <div className="alert bad" style={{ margin: 0 }}>
-            <b>Screen recordings are NOT being saved.</b> No Blob store is connected (<code>BLOB_READ_WRITE_TOKEN</code> is
-            missing). In Vercel open your project → <b>Storage</b> → <b>Create</b> → <b>Blob</b> (choose <b>Public</b> access) →
-            connect it to this project, then <b>Redeploy</b>.
+            <b>Recordings are NOT being saved.</b> No Blob store is connected (neither <code>BLOB_READ_WRITE_TOKEN</code> nor{' '}
+            <code>BLOB_STORE_ID</code> is set). In Vercel open your project → <b>Storage</b> → <b>Create</b> → <b>Blob</b> (choose{' '}
+            <b>Public</b> access) → connect it to this project, then <b>Redeploy</b>.
           </div>
         </div>
       )}

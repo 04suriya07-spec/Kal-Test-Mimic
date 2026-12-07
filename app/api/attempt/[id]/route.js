@@ -1,5 +1,6 @@
 import { ok, fail, route } from '@/lib/http';
 import { loadAttempt, publicTest, deadlineOf, getAnswers } from '@/lib/data';
+import { blobMode, recordingEnabled } from '@/lib/blob';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,7 +26,8 @@ export const GET = route(async (req, { params }) => {
     durationMinutes: attempt.durationMinutes,
     answers: await getAnswers(attempt.id),
     test: publicTest(test),
-    recordingEnabled: !!process.env.BLOB_READ_WRITE_TOKEN,
+    recordingEnabled: recordingEnabled(),
+    uploadMode: blobMode(),
     requireCamera: test.requireCamera !== false, // older tests default to on
   });
 });

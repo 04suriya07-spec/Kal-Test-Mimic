@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
-import { upload } from '@vercel/blob/client';
+import { upload, uploadPresigned } from '@vercel/blob/client';
 import { api, letter, VIOLATION_LABELS } from '@/lib/client';
 
 const REASON_SECONDS = 20;
@@ -197,11 +197,14 @@ export default function ExamPage() {
       let lastErr;
       for (let i = 0; i < 3; i++) {
         try {
-          const res = await upload(`recordings/${testId}/${id}/${kind}-${startedAt}.${ext}`, blob, {
+          const presigned = infoRef.current.uploadMode === 'presigned';
+          const nonce = Math.random().toString(36).slice(2, 10);
+          const doUpload = presigned ? uploadPresigned : upload;
+          const res = await doUpload(`recordings/${testId}/${id}/${kind}-${startedAt}-${nonce}.${ext}`, blob, {
             access: 'public',
             handleUploadUrl: `/api/attempt/${id}/recording`,
             contentType: type,
-            multipart: blob.size > 20 * 1024 * 1024,
+            multipart: !presigned && blob.size > 20 * 1024 * 1024,
             onUploadProgress: ({ percentage }) => setUploadPct(Math.round(percentage)),
           });
           await api(`/api/attempt/${id}/recording-done`, { kind, url: res.url, size: blob.size, startedAt, endedAt });

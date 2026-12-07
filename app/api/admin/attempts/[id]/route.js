@@ -2,6 +2,7 @@ import { del } from '@vercel/blob';
 import { ok, fail, route } from '@/lib/http';
 import { requireAdmin } from '@/lib/auth';
 import { getAttempt, kvDel, sRem } from '@/lib/data';
+import { recordingEnabled } from '@/lib/blob';
 
 // Delete an attempt (also lets the candidate take the test again).
 export const DELETE = route(async (req, { params }) => {
@@ -10,7 +11,7 @@ export const DELETE = route(async (req, { params }) => {
   const a = await getAttempt(id);
   if (!a) return fail('Attempt not found', 404);
   const urls = (a.recordings || []).map((r) => r.url);
-  if (urls.length && process.env.BLOB_READ_WRITE_TOKEN) {
+  if (urls.length && recordingEnabled()) {
     try {
       await del(urls);
     } catch (e) {
