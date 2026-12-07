@@ -73,6 +73,8 @@ export default function ExamPage() {
   const [reason, setReason] = useState('');
   const [overlayError, setOverlayError] = useState('');
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [marked, setMarked] = useState({}); // qid -> true (kept in this browser only)
+  const [visited, setVisited] = useState({}); // qid -> true
   const [finishMsg, setFinishMsg] = useState('');
   const [uploadPct, setUploadPct] = useState(null);
   const [done, setDone] = useState(null);
@@ -85,6 +87,7 @@ export default function ExamPage() {
   const recsRef = useRef({}); // kind ('screen' | 'camera') -> { rec, stopped, timer }
   const camPreviewRef = useRef(null);
   const selfViewRef = useRef(null);
+  const screenViewRef = useRef(null);
   const uploadQueueRef = useRef(Promise.resolve());
   const pendingUploadsRef = useRef(0);
   const uploadErrorsRef = useRef([]);
@@ -151,7 +154,34 @@ export default function ExamPage() {
     if (phase === 'setup' && shared && previewRef.current) previewRef.current.srcObject = streamRef.current;
     if (camOn && camPreviewRef.current) camPreviewRef.current.srcObject = camStreamRef.current;
     if (camOn && selfViewRef.current) selfViewRef.current.srcObject = camStreamRef.current;
+    if (shared && screenViewRef.current) screenViewRef.current.srcObject = streamRef.current;
   }, [phase, shared, camOn]);
+
+  // "marked for review" / "visited" survive a reload (stored in this browser only)
+  const restoredRef = useRef(false);
+  useEffect(() => {
+    const n = info?.test?.questions?.length;
+    if (!n || restoredRef.current) return;
+    restoredRef.current = true;
+    try {
+      const saved = JSON.parse(localStorage.getItem(`exam-ui:${id}`) || '{}');
+      if (saved.marked) setMarked(saved.marked);
+      if (saved.visited) setVisited(saved.visited);
+      if (Number.isInteger(saved.current) && saved.current >= 0 && saved.current < n) setCurrent(saved.current);
+    } catch {}
+  }, [id, info]);
+  useEffect(() => {
+    if (phase !== 'running') return;
+    try {
+      localStorage.setItem(`exam-ui:${id}`, JSON.stringify({ marked, visited, current }));
+    } catch {}
+  }, [id, phase, marked, visited, current]);
+
+  // the question on screen counts as visited
+  useEffect(() => {
+    const qid = info?.test?.questions?.[current]?.id;
+    if (phase === 'running' && qid && !visited[qid]) setVisited((v) => ({ ...v, [qid]: true }));
+  }, [phase, current, info, visited]);
 
   // microphone level meter during setup, so the candidate can see the mic works
   useEffect(() => {
@@ -306,6 +336,8 @@ export default function ExamPage() {
         if (camStreamRef.current !== stream) return;
         setCamOn(false);
         stopRecorder('camera');
+        if (phaseRef.current === 'setup')
+          setSetupError('Your camera or microphone switched off. Check it is connected and not used by another app, then turn it on again.');
         actions.current.violate('camera_stopped');
       })
     );
@@ -399,8 +431,7 @@ export default function ExamPage() {
   }
 
   // ---------- answers ----------
-  function choose(qid, idx) {
-    const next = { ...answersRef.current, [qid]: idx };
+  function storeAnswers(next) {
     answersRef.current = next;
     setAnswers(next);
     clearTimeout(saveTimerRef.current);
@@ -408,6 +439,37 @@ export default function ExamPage() {
       api(`/api/attempt/${id}/save`, { answers: answersRef.current }).catch(() => {});
     }, 800);
   }
+  const choose = (qid, idx) => storeAnswers({ ...answersRef.current, [qid]: idx });
+  function clearAnswer(qid) {
+    const next = { ...answersRef.current };
+    delete next[qid];
+    storeAnswers(next);
+  }
+  const toggleMark = (qid) => setMarked((m) => ({ ...m, [qid]: !m[qid] }));
+  function goTo(i) {
+    const n = infoRef.current?.test?.questions?.length || 0;
+    if (i >= 0 && i < n) setCurrent(i);
+  }
+
+  // keyboard shortcuts: A–H answer, ←/→ move, M mark for review
+  useEffect(() => {
+    if (phase !== 'running') return;
+    const onKey = (e) => {
+      if (overlay || confirmOpen || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.target?.closest?.('textarea, input')) return;
+      const qs = infoRef.current.test.questions;
+      const q = qs[current];
+      const k = e.key.toLowerCase();
+      if (e.key === 'ArrowRight') goTo(current + 1);
+      else if (e.key === 'ArrowLeft') goTo(current - 1);
+      else if (k === 'm') toggleMark(q.id);
+      else if (/^[a-h]$/.test(k) && k.charCodeAt(0) - 97 < q.options.length) choose(q.id, k.charCodeAt(0) - 97);
+      else return;
+      e.preventDefault();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [phase, current, overlay, confirmOpen]);
 
   // ---------- violations ----------
   async function violate(type) {
@@ -710,10 +772,12 @@ export default function ExamPage() {
                     'Recording starts automatically once you share your screen.'
                   )}
                 </p>
-                <label className="row small">
+                <label className="check small">
                   <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-                  I agree that my screen{info.requireCamera ? ', camera and voice are' : ' is'} recorded and shared with the
-                  interviewer for this assessment.
+                  <span>
+                    I agree that my screen{info.requireCamera ? ', camera and voice are' : ' is'} recorded and shared with the
+                    interviewer for this assessment.
+                  </span>
                 </label>
               </div>
             </li>
@@ -736,82 +800,177 @@ export default function ExamPage() {
   // running
   const qs = test.questions;
   const q = qs[current];
-  const answeredCount = qs.filter((x) => answers[x.id] !== undefined).length;
+  const isAnswered = (x) => answers[x.id] !== undefined;
+  const answeredCount = qs.filter(isAnswered).length;
+  const markedList = qs.map((x, i) => (marked[x.id] ? i : -1)).filter((i) => i >= 0);
+  const notVisitedCount = qs.filter((x) => !visited[x.id]).length;
+  const warningsLeft = Math.max(0, info.maxViolations - violationCount);
+  const timerClass = timeLeft < 60000 ? 'crit' : timeLeft < 5 * 60000 ? 'low' : '';
+  const isLast = current === qs.length - 1;
+  const paletteClass = (x, i) =>
+    [
+      'pal',
+      i === current && 'cur',
+      isAnswered(x) && 'ans',
+      marked[x.id] && 'mark',
+      !isAnswered(x) && !marked[x.id] && visited[x.id] && 'seen',
+    ]
+      .filter(Boolean)
+      .join(' ');
 
   return (
     <div className="exam">
       <header className="exam-bar">
-        <div>
-          <b>{test.title}</b> <span className="muted small">· {info.name}</span>
+        <div className="eb-left">
+          <div className="eb-title">{test.title}</div>
+          <div className="eb-sub">{info.name}</div>
         </div>
-        <div className="right-side">
-          {info.recordingEnabled && (
-            <span className={`rec ${recording ? 'on' : ''}`}>{recording ? 'Recording' : 'Not recording'}</span>
-          )}
-          <span className={`badge ${violationCount ? 'warn' : ''}`}>
-            Warnings {violationCount}/{info.maxViolations}
-          </span>
-          <span className={`timer ${timeLeft < 60000 ? 'low' : ''}`}>{fmt(timeLeft)}</span>
-          <button className="btn" onClick={() => setConfirmOpen(true)}>Submit test</button>
+
+        <div className="eb-progress">
+          <div className="eb-progress-label">
+            <span>Question {current + 1} of {qs.length}</span>
+            <span>{answeredCount} answered</span>
+          </div>
+          <div className="eb-track"><div style={{ width: `${(answeredCount / qs.length) * 100}%` }} /></div>
+        </div>
+
+        <div className="eb-right">
+          <div className={`chip-warn ${warningsLeft === 0 ? 'zero' : warningsLeft === 1 ? 'one' : ''}`} title="Leaving full-screen, switching tabs, or stopping camera/screen uses a warning">
+            <span className="dots">
+              {Array.from({ length: info.maxViolations }, (_, i) => (
+                <i key={i} className={i < warningsLeft ? 'on' : ''} />
+              ))}
+            </span>
+            <span>
+              <b>{warningsLeft}</b> warning{warningsLeft === 1 ? '' : 's'} left
+            </span>
+          </div>
+          <div className={`timer-pill ${timerClass}`}>
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <circle cx="12" cy="13" r="8" fill="none" stroke="currentColor" strokeWidth="2" />
+              <path d="M12 9v4l2.5 2.5M9 2h6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+            </svg>
+            <span>{fmt(timeLeft)}</span>
+          </div>
         </div>
       </header>
 
       <div className="exam-body">
-        <aside className="qnav">
-          <div className="grid">
-            {qs.map((x, i) => (
-              <button
-                key={x.id}
-                className={`qn ${i === current ? 'cur' : ''} ${answers[x.id] !== undefined ? 'ans' : ''}`}
-                onClick={() => setCurrent(i)}
-              >
-                {i + 1}
-              </button>
-            ))}
+        <main className="qpanel">
+          <div className="qhead">
+            <div className="qnum">Question {current + 1}</div>
+            <div className="row" style={{ gap: 8 }}>
+              {isAnswered(q) ? <span className="badge ok">Answered</span> : <span className="badge">Not answered</span>}
+              {marked[q.id] && <span className="badge mark">Marked for review</span>}
+            </div>
           </div>
-          <div className="small muted">{answeredCount} of {qs.length} answered</div>
-        </aside>
 
-        <main className="qcard">
-          <div className="small muted">Question {current + 1} of {qs.length}</div>
-          <div className="qtext">{q.text}</div>
-          <div className="opts">
-            {q.options.map((o, i) => (
-              <button key={i} className={`opt ${answers[q.id] === i ? 'sel' : ''}`} onClick={() => choose(q.id, i)}>
-                <span className="letter">{letter(i)}</span>
-                <span>{o}</span>
-              </button>
-            ))}
+          <div className="qscroll">
+            <div className="qtext">{q.text}</div>
+            <div className="opts">
+              {q.options.map((o, i) => (
+                <button key={i} className={`opt ${answers[q.id] === i ? 'sel' : ''}`} onClick={() => choose(q.id, i)}>
+                  <span className="letter">{letter(i)}</span>
+                  <span className="opt-text">{o}</span>
+                  <span className="opt-check" aria-hidden="true" />
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="qfoot">
-            <button className="btn secondary" disabled={current === 0} onClick={() => setCurrent((c) => c - 1)}>
-              ← Previous
-            </button>
-            {current < qs.length - 1 ? (
-              <button className="btn" onClick={() => setCurrent((c) => c + 1)}>Next →</button>
-            ) : (
-              <button className="btn" onClick={() => setConfirmOpen(true)}>Finish & submit</button>
-            )}
+
+          <div className="qactions">
+            <div className="row">
+              <button className="btn secondary" disabled={current === 0} onClick={() => goTo(current - 1)}>
+                ← Previous
+              </button>
+              <button className="btn ghost" disabled={!isAnswered(q)} onClick={() => clearAnswer(q.id)}>
+                Clear response
+              </button>
+            </div>
+            <div className="row">
+              <button className={`btn mark-btn ${marked[q.id] ? 'on' : ''}`} onClick={() => toggleMark(q.id)}>
+                <span aria-hidden="true">⚑</span> {marked[q.id] ? 'Unmark review' : 'Mark for review'}
+              </button>
+              {isLast ? (
+                <button className="btn" onClick={() => setConfirmOpen(true)}>Finish & submit</button>
+              ) : (
+                <button className="btn" onClick={() => goTo(current + 1)}>Save & next →</button>
+              )}
+            </div>
+          </div>
+          <div className="kbd-hint">
+            Shortcuts: <kbd>A</kbd>–<kbd>{letter(q.options.length - 1)}</kbd> choose · <kbd>←</kbd> <kbd>→</kbd> move · <kbd>M</kbd> mark for review
           </div>
         </main>
-      </div>
 
-      {info.requireCamera && (
-        <div className={`self-view ${camOn ? '' : 'off'}`}>
-          {camOn ? <video ref={selfViewRef} autoPlay muted playsInline /> : <span>Camera off</span>}
-        </div>
-      )}
+        <aside className="side">
+          <div className="media-row">
+            {info.requireCamera && (
+              <div className={`media-tile ${camOn ? '' : 'off'}`}>
+                {camOn ? <video ref={selfViewRef} className="mirror" autoPlay muted playsInline /> : <span>Camera off</span>}
+                <div className="media-label">
+                  <i className={camOn ? 'live' : ''} /> Camera
+                </div>
+              </div>
+            )}
+            <div className={`media-tile ${shared ? '' : 'off'}`}>
+              {shared ? <video ref={screenViewRef} autoPlay muted playsInline /> : <span>Screen not shared</span>}
+              <div className="media-label">
+                <i className={shared ? 'live' : ''} /> {info.recordingEnabled && recording ? 'Screen · REC' : 'Screen'}
+              </div>
+            </div>
+          </div>
+
+          <div className="palette-card">
+            <div className="palette-head">
+              <b>Questions</b>
+              <span className="small muted">{answeredCount}/{qs.length} done</span>
+            </div>
+            <div className="palette">
+              {qs.map((x, i) => (
+                <button key={x.id} className={paletteClass(x, i)} onClick={() => goTo(i)} title={`Question ${i + 1}`}>
+                  {i + 1}
+                </button>
+              ))}
+            </div>
+            <div className="legend">
+              <span><i className="pal ans" /> Answered</span>
+              <span><i className="pal seen" /> Not answered</span>
+              <span><i className="pal mark" /> Marked</span>
+              <span><i className="pal ans mark" /> Answered & marked</span>
+              <span><i className="pal" /> Not visited</span>
+            </div>
+          </div>
+
+          <button className="btn block lg" onClick={() => setConfirmOpen(true)}>Submit test</button>
+        </aside>
+      </div>
 
       {confirmOpen && !overlay && (
         <div className="overlay">
           <div className="modal">
             <h2>Submit the test?</h2>
-            <p>
-              You answered <b>{answeredCount}</b> of <b>{qs.length}</b> questions.
-              {answeredCount < qs.length && ' Unanswered questions will be marked wrong.'} You can't change answers after submitting.
+            <div className="summary">
+              <div><b>{answeredCount}</b><span>Answered</span></div>
+              <div><b>{qs.length - answeredCount}</b><span>Not answered</span></div>
+              <div><b>{markedList.length}</b><span>Marked for review</span></div>
+              <div><b>{notVisitedCount}</b><span>Not visited</span></div>
+            </div>
+            {markedList.length > 0 && (
+              <div className="alert warn">
+                Marked for review:{' '}
+                {markedList.map((i) => (
+                  <button key={i} className="linkish" onClick={() => { setConfirmOpen(false); goTo(i); }}>
+                    Q{i + 1}
+                  </button>
+                ))}
+              </div>
+            )}
+            <p className="small muted">
+              {answeredCount < qs.length && 'Unanswered questions are marked wrong. '}You can't change answers after submitting.
             </p>
             <div className="row" style={{ justifyContent: 'flex-end' }}>
-              <button className="btn secondary" onClick={() => setConfirmOpen(false)}>Go back</button>
+              <button className="btn secondary" onClick={() => setConfirmOpen(false)}>Keep working</button>
               <button className="btn" onClick={() => finish({ auto: false })}>Submit now</button>
             </div>
           </div>
