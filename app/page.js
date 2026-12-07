@@ -62,6 +62,9 @@ export default function CandidateLogin() {
       <p className="small muted">
         You'll be asked to share your entire screen (it is recorded) and to stay in full-screen mode for the whole test.
       </p>
+      <p className="small center" style={{ marginTop: 32 }}>
+        <a href="/admin" className="muted">Interviewer / Admin login →</a>
+      </p>
     </div>
   );
 }
