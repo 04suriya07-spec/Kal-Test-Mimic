@@ -1,5 +1,6 @@
 node_modules
 .next
+.next-verify
 .data
 .env*.local
 .env

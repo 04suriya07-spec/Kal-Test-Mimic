@@ -1,5 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // NEXT_DIST_DIR lets a verification build run without clobbering a running `next dev` (.next)
+  distDir: process.env.NEXT_DIST_DIR || '.next',
   async headers() {
     return [
       {
