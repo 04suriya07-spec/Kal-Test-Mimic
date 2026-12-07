@@ -121,6 +121,46 @@ label.check input { width: 18px; height: 18px; margin: 1px 0 0; flex: none; acce
 .media-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
 .rules li { margin-bottom: 4px; }
 
+/* candidate login */
+.login-page { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+.login-hero { position: relative; overflow: hidden; display: flex; flex-direction: column; gap: 36px; padding: 48px 56px; color: #fff; background: radial-gradient(1200px 600px at -10% -20%, #4f7cff 0%, transparent 60%), radial-gradient(900px 500px at 110% 120%, #7a4dff 0%, transparent 55%), linear-gradient(160deg, #1a2b6d 0%, #13204f 55%, #0f1838 100%); }
+.login-hero::after { content: ''; position: absolute; inset: 0; background-image: radial-gradient(rgba(255,255,255,.08) 1px, transparent 1px); background-size: 22px 22px; pointer-events: none; }
+.login-hero > * { position: relative; z-index: 1; }
+.brand-mark { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.05rem; letter-spacing: .01em; }
+.brand-logo { width: 34px; height: 34px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; background: rgba(255,255,255,.16); border: 1px solid rgba(255,255,255,.25); font-weight: 800; }
+.hero-copy { margin-top: auto; max-width: 520px; }
+.hero-copy h1 { font-size: 2.6rem; line-height: 1.1; letter-spacing: -.02em; margin-bottom: 14px; }
+.hero-copy p { font-size: 1.05rem; color: rgba(255,255,255,.78); line-height: 1.6; }
+.hero-steps { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; max-width: 620px; }
+.hero-step { display: flex; gap: 12px; align-items: flex-start; padding: 14px; border-radius: 14px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); backdrop-filter: blur(6px); }
+.hero-step-icon { width: 36px; height: 36px; flex: none; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; background: rgba(255,255,255,.14); font-size: 1.1rem; }
+.hero-step b { display: block; font-size: .92rem; margin-bottom: 2px; }
+.hero-step span { font-size: .8rem; color: rgba(255,255,255,.7); line-height: 1.45; }
+.hero-foot { margin: 0; margin-bottom: auto; font-size: .82rem; color: rgba(255,255,255,.6); }
+.login-main { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 40px 24px; background: #f4f6fa; }
+.login-card { width: 100%; max-width: 420px; background: #fff; border: 1px solid var(--line); border-radius: 18px; padding: 32px; box-shadow: 0 10px 40px rgba(16, 24, 40, .08); }
+.login-card h2 { font-size: 1.5rem; margin-bottom: 4px; }
+.login-card label.field input { padding: 11px 13px; border-radius: 10px; }
+.login-card input.code-input { font-family: ui-monospace, Consolas, monospace; font-size: 1.4rem; font-weight: 700; letter-spacing: .3em; text-align: center; text-transform: uppercase; }
+.login-card input.code-input::placeholder { letter-spacing: .3em; color: #c5cad4; }
+.syschecks { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
+.syscheck-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.syscheck { display: flex; align-items: center; gap: 8px; font-size: .82rem; font-weight: 600; color: var(--muted); }
+.syscheck-dot { width: 20px; height: 20px; flex: none; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: .7rem; background: #eceff3; }
+.syscheck.ok { color: var(--text); }
+.syscheck.ok .syscheck-dot { background: var(--ok-bg); color: var(--ok); }
+.syscheck.bad { color: var(--bad); }
+.syscheck.bad .syscheck-dot { background: var(--bad-bg); color: var(--bad); }
+.admin-link { margin-top: 22px; font-size: .85rem; color: var(--muted); text-decoration: none; }
+.admin-link:hover { color: var(--brand); }
+@media (max-width: 900px) {
+  .login-page { grid-template-columns: 1fr; }
+  .login-hero { padding: 32px 24px; gap: 24px; }
+  .hero-copy { margin-top: 0; }
+  .hero-copy h1 { font-size: 2rem; }
+  .hero-steps { grid-template-columns: 1fr; }
+}
+
 /* exam */
 .exam { height: 100vh; display: flex; flex-direction: column; background: #eef1f6; user-select: none; -webkit-user-select: none; overflow: hidden; }
 
