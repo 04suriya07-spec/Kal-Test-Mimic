@@ -26,5 +26,6 @@ export const GET = route(async (req, { params }) => {
     answers: await getAnswers(attempt.id),
     test: publicTest(test),
     recordingEnabled: !!process.env.BLOB_READ_WRITE_TOKEN,
+    requireCamera: test.requireCamera !== false, // older tests default to on
   });
 });

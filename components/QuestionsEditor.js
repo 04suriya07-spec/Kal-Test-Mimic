@@ -40,6 +40,7 @@ export default function QuestionsEditor({ test, onSaved }) {
         durationMinutes: draft.durationMinutes,
         maxViolations: draft.maxViolations,
         active: draft.active,
+        requireCamera: draft.requireCamera !== false,
         questions: draft.questions,
       }, 'PUT');
       setDraft(structuredClone(saved));
@@ -113,6 +114,14 @@ export default function QuestionsEditor({ test, onSaved }) {
           </label>
           <label className="field row" style={{ alignSelf: 'center', fontWeight: 600 }}>
             <input type="checkbox" checked={draft.active} onChange={field('active')} /> Open for candidates
+          </label>
+          <label className="field row" style={{ alignSelf: 'center', fontWeight: 600 }}>
+            <input
+              type="checkbox"
+              checked={draft.requireCamera !== false}
+              onChange={(e) => { const v = e.target.checked; update((d) => { d.requireCamera = v; }); }}
+            />{' '}
+            Require camera & microphone
           </label>
         </div>
         <label className="field">

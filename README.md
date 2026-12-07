@@ -6,8 +6,9 @@ A Next.js app for screening interview candidates with multiple-choice tests. It 
 
 **Candidate (`/`):** logs in with a test code, name and email. Before the test starts the candidate must:
 1. Share their **entire screen**. Sharing a window or tab is rejected.
-2. Accept **screen recording**. The recording is cut into 2-minute parts, and each part uploads to Vercel Blob during the test.
-3. Enter **full-screen mode**. The timer starts at this point.
+2. Turn on their **camera and microphone**. A live mic-level meter shows the mic works. Admins can switch this off per test with **Require camera & microphone**.
+3. Accept **recording**. Two recordings are made: **screen + voice** and **camera + voice**. Each is cut into 2-minute parts that upload to Vercel Blob during the test. During the test the candidate sees a small self-view of their camera.
+4. Enter **full-screen mode**. The timer starts at this point.
 
 During the test, each of these events counts as a **warning**: leaving full-screen, switching tabs or apps, the window losing focus, stopping screen sharing, or reloading the page. A full-screen overlay then shows a **20-second countdown**. The candidate must type a reason and go back to full-screen before it ends, or the test is submitted automatically. Each test sets how many warnings are allowed (default **3**). The next warning after that submits the test automatically. The test also submits itself when time runs out. Copy, paste and right-click are blocked. Answers are autosaved, and the server grades them. Correct answers never reach the browser.
 

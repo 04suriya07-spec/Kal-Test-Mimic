@@ -156,7 +156,7 @@ function Details({ a, test, onRemove }) {
       </div>
 
       <div>
-        <h3>Screen recording ({a.recordings.length} part{a.recordings.length === 1 ? '' : 's'})</h3>
+        <h3>Recordings</h3>
         {a.recordingErrors.length > 0 && (
           <div className="alert warn">
             Recording problems reported by the candidate's browser:
@@ -170,16 +170,30 @@ function Details({ a, test, onRemove }) {
               : 'No recording was uploaded.'}
           </p>
         ) : (
-          a.recordings.map((r, i) => (
-            <div key={r.url} style={{ marginBottom: 12 }}>
-              <video src={r.url} controls preload="metadata" style={{ width: '100%', maxWidth: 640, background: '#111', borderRadius: 8 }} />
-              <div className="small">
-                Part {i + 1}
-                {r.startedAt ? ` · ${new Date(r.startedAt).toLocaleTimeString()} – ${new Date(r.endedAt).toLocaleTimeString()}` : ''} ·{' '}
-                {(r.size / 1024 / 1024).toFixed(1)} MB · <a href={r.url} target="_blank" rel="noreferrer">Open / download</a>
-              </div>
-            </div>
-          ))
+          <div className="media-grid">
+            {[
+              ['screen', 'Screen + voice'],
+              ['camera', 'Camera + voice'],
+            ].map(([kind, title]) => {
+              const parts = a.recordings.filter((r) => (r.kind || 'screen') === kind);
+              if (!parts.length) return null;
+              return (
+                <div key={kind}>
+                  <b>{title}</b> <span className="small muted">({parts.length} part{parts.length === 1 ? '' : 's'})</span>
+                  {parts.map((r, i) => (
+                    <div key={r.url} style={{ margin: '8px 0 14px' }}>
+                      <video src={r.url} controls preload="metadata" style={{ width: '100%', background: '#111', borderRadius: 8 }} />
+                      <div className="small">
+                        Part {i + 1}
+                        {r.startedAt ? ` · ${new Date(r.startedAt).toLocaleTimeString()} – ${new Date(r.endedAt).toLocaleTimeString()}` : ''} ·{' '}
+                        {(r.size / 1024 / 1024).toFixed(1)} MB · <a href={r.url} target="_blank" rel="noreferrer">Open / download</a>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              );
+            })}
+          </div>
         )}
       </div>
 

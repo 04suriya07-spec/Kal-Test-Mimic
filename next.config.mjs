@@ -5,7 +5,7 @@ const nextConfig = {
       {
         source: '/:path*',
         headers: [
-          { key: 'Permissions-Policy', value: 'display-capture=(self), fullscreen=(self)' },
+          { key: 'Permissions-Policy', value: 'display-capture=(self), fullscreen=(self), camera=(self), microphone=(self)' },
           { key: 'X-Frame-Options', value: 'DENY' },
           { key: 'Referrer-Policy', value: 'same-origin' },
         ],

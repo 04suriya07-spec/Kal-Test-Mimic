@@ -32,14 +32,15 @@ async function exitFullscreen() {
   } catch {}
 }
 
-function pickMime() {
+function pickMime(withAudio) {
   if (typeof MediaRecorder === 'undefined') return null;
-  return (
-    ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'].find((m) =>
-      MediaRecorder.isTypeSupported?.(m)
-    ) || ''
-  );
+  const list = withAudio
+    ? ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4']
+    : ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
+  return list.find((m) => MediaRecorder.isTypeSupported?.(m)) || '';
 }
+
+const live = (tracks) => (tracks || []).filter((t) => t.readyState === 'live');
 
 function fmt(ms) {
   const s = Math.max(0, Math.ceil(ms / 1000));
@@ -58,6 +59,8 @@ export default function ExamPage() {
   const [setupError, setSetupError] = useState('');
   const [shared, setShared] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [camOn, setCamOn] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [answers, setAnswers] = useState({});
@@ -77,9 +80,11 @@ export default function ExamPage() {
   const phaseRef = useRef('loading');
   const infoRef = useRef(null);
   const answersRef = useRef({});
-  const streamRef = useRef(null);
-  const recRef = useRef(null); // { rec, stopped }
-  const rotateTimerRef = useRef(null);
+  const streamRef = useRef(null); // screen
+  const camStreamRef = useRef(null); // camera + microphone
+  const recsRef = useRef({}); // kind ('screen' | 'camera') -> { rec, stopped, timer }
+  const camPreviewRef = useRef(null);
+  const selfViewRef = useRef(null);
   const uploadQueueRef = useRef(Promise.resolve());
   const pendingUploadsRef = useRef(0);
   const uploadErrorsRef = useRef([]);
@@ -96,7 +101,10 @@ export default function ExamPage() {
     phaseRef.current = p;
     setPhase(p);
   };
-  const streamActive = () => !!streamRef.current?.getVideoTracks().some((t) => t.readyState === 'live');
+  const streamActive = () => live(streamRef.current?.getVideoTracks()).length > 0;
+  const camRequired = () => !!infoRef.current?.requireCamera;
+  const camActive = () =>
+    live(camStreamRef.current?.getVideoTracks()).length > 0 && live(camStreamRef.current?.getAudioTracks()).length > 0;
 
   // ---------- load ----------
   useEffect(() => {
@@ -129,13 +137,48 @@ export default function ExamPage() {
     };
   }, [id]);
 
-  // stop the screen capture if the page is closed
-  useEffect(() => () => streamRef.current?.getTracks().forEach((t) => t.stop()), []);
+  // stop all capture if the page is closed
+  useEffect(
+    () => () => {
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      camStreamRef.current?.getTracks().forEach((t) => t.stop());
+    },
+    []
+  );
 
-  // live preview of the shared screen during setup
+  // live previews (shared screen during setup, camera during setup and as a self-view during the test)
   useEffect(() => {
     if (phase === 'setup' && shared && previewRef.current) previewRef.current.srcObject = streamRef.current;
-  }, [phase, shared]);
+    if (camOn && camPreviewRef.current) camPreviewRef.current.srcObject = camStreamRef.current;
+    if (camOn && selfViewRef.current) selfViewRef.current.srcObject = camStreamRef.current;
+  }, [phase, shared, camOn]);
+
+  // microphone level meter during setup, so the candidate can see the mic works
+  useEffect(() => {
+    if (phase !== 'setup' || !camOn) return;
+    const stream = camStreamRef.current;
+    if (!stream?.getAudioTracks().length) return;
+    let ctx, raf;
+    try {
+      ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      ctx.createMediaStreamSource(stream).connect(analyser);
+      const data = new Uint8Array(analyser.fftSize);
+      const tick = () => {
+        analyser.getByteTimeDomainData(data);
+        let peak = 0;
+        for (const v of data) peak = Math.max(peak, Math.abs(v - 128));
+        setMicLevel(Math.min(100, Math.round((peak / 128) * 250)));
+        raf = requestAnimationFrame(tick);
+      };
+      tick();
+    } catch {}
+    return () => {
+      cancelAnimationFrame(raf);
+      ctx?.close().catch(() => {});
+    };
+  }, [phase, camOn]);
 
   // ---------- screen share + recording ----------
   function reportUploadProblem(message) {
@@ -144,23 +187,24 @@ export default function ExamPage() {
   }
 
   // Upload one finished part in the background (parts upload one after another).
-  function queueUpload(blob, type, startedAt) {
+  function queueUpload(kind, blob, type, startedAt) {
     if (!blob.size) return;
     pendingUploadsRef.current++;
     const ext = type === 'video/mp4' ? 'mp4' : 'webm';
     const testId = infoRef.current.test.id;
+    const endedAt = Date.now();
     uploadQueueRef.current = uploadQueueRef.current.then(async () => {
       let lastErr;
       for (let i = 0; i < 3; i++) {
         try {
-          const res = await upload(`recordings/${testId}/${id}/${startedAt}.${ext}`, blob, {
+          const res = await upload(`recordings/${testId}/${id}/${kind}-${startedAt}.${ext}`, blob, {
             access: 'public',
             handleUploadUrl: `/api/attempt/${id}/recording`,
             contentType: type,
             multipart: blob.size > 20 * 1024 * 1024,
             onUploadProgress: ({ percentage }) => setUploadPct(Math.round(percentage)),
           });
-          await api(`/api/attempt/${id}/recording-done`, { url: res.url, size: blob.size, startedAt, endedAt: Date.now() });
+          await api(`/api/attempt/${id}/recording-done`, { kind, url: res.url, size: blob.size, startedAt, endedAt });
           lastErr = null;
           break;
         } catch (e) {
@@ -173,33 +217,99 @@ export default function ExamPage() {
     });
   }
 
-  function startRecorder(stream) {
-    clearTimeout(rotateTimerRef.current);
-    if (!infoRef.current?.recordingEnabled) return;
-    const mime = pickMime();
-    if (mime === null) return reportUploadProblem('This browser cannot record the screen (no MediaRecorder).');
+  // Build what each recorder captures from whatever is live right now:
+  //   screen = shared screen + microphone voice, camera = webcam + microphone voice.
+  function buildStream(kind) {
+    const mic = live(camStreamRef.current?.getAudioTracks());
+    const video = live((kind === 'screen' ? streamRef.current : camStreamRef.current)?.getVideoTracks());
+    return video.length ? new MediaStream([...video, ...mic]) : null;
+  }
+
+  function stopRecorder(kind) {
+    const cur = recsRef.current[kind];
+    if (!cur) return Promise.resolve();
+    clearTimeout(cur.timer);
+    delete recsRef.current[kind];
+    if (cur.rec.state !== 'inactive') {
+      try {
+        cur.rec.stop();
+      } catch {}
+    }
+    return Promise.race([cur.stopped, sleep(4000)]);
+  }
+
+  function startRecorder(kind) {
+    stopRecorder(kind); // closes (and uploads) any running part of this kind
+    if (!infoRef.current?.recordingEnabled || finishingRef.current) return;
+    const stream = buildStream(kind);
+    if (!stream) return;
+    const hasAudio = stream.getAudioTracks().length > 0;
+    const mime = pickMime(hasAudio);
+    if (mime === null) return reportUploadProblem('This browser cannot record (no MediaRecorder).');
     let rec;
     try {
-      rec = new MediaRecorder(stream, { videoBitsPerSecond: 400_000, ...(mime ? { mimeType: mime } : {}) });
+      rec = new MediaRecorder(stream, {
+        videoBitsPerSecond: kind === 'screen' ? 400_000 : 250_000,
+        ...(hasAudio ? { audioBitsPerSecond: 32_000 } : {}),
+        ...(mime ? { mimeType: mime } : {}),
+      });
     } catch (e) {
-      return reportUploadProblem(`Recorder failed to start: ${e.message}`);
+      return reportUploadProblem(`${kind} recorder failed to start: ${e.message}`);
     }
     const type = (mime || 'video/webm').split(';')[0];
     const chunks = [];
     const startedAt = Date.now();
     rec.addEventListener('dataavailable', (e) => e.data?.size && chunks.push(e.data));
     const stopped = new Promise((res) =>
-      rec.addEventListener('stop', () => { queueUpload(new Blob(chunks, { type }), type, startedAt); res(); }, { once: true })
+      rec.addEventListener('stop', () => { queueUpload(kind, new Blob(chunks, { type }), type, startedAt); res(); }, { once: true })
     );
-    recRef.current = { rec, stopped };
     rec.start(10000);
-    setRecording(true);
     // Every PART_MS close this part (so it becomes a playable file and uploads) and start the next.
-    rotateTimerRef.current = setTimeout(() => {
-      if (recRef.current?.rec !== rec || finishingRef.current) return;
-      if (rec.state !== 'inactive') rec.stop();
-      if (stream.getVideoTracks().some((t) => t.readyState === 'live')) startRecorder(stream);
+    const timer = setTimeout(() => {
+      if (recsRef.current[kind]?.rec === rec) startRecorder(kind);
     }, PART_MS);
+    recsRef.current[kind] = { rec, stopped, timer };
+    if (kind === 'screen') setRecording(true);
+  }
+
+  async function enableCamera() {
+    setSetupError('');
+    setOverlayError('');
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setSetupError('This browser cannot use the camera. Use desktop Chrome, Edge or Firefox.');
+      return false;
+    }
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 15 }, facingMode: 'user' },
+        audio: { echoCancellation: true, noiseSuppression: true },
+      });
+    } catch (e) {
+      const msg =
+        e?.name === 'NotFoundError'
+          ? 'No camera or microphone was found. Connect a webcam and microphone and try again.'
+          : e?.name === 'NotReadableError'
+          ? 'Your camera or microphone is being used by another app (Zoom, Teams, …). Close it and try again.'
+          : 'Camera / microphone access was blocked. Click the camera icon in the address bar, choose "Allow", then try again.';
+      setSetupError(msg);
+      setOverlayError(msg);
+      return false;
+    }
+    camStreamRef.current?.getTracks().forEach((t) => t.stop());
+    camStreamRef.current = stream;
+    stream.getTracks().forEach((t) =>
+      t.addEventListener('ended', () => {
+        if (camStreamRef.current !== stream) return;
+        setCamOn(false);
+        stopRecorder('camera');
+        actions.current.violate('camera_stopped');
+      })
+    );
+    setCamOn(true);
+    startRecorder('camera');
+    if (streamActive()) startRecorder('screen'); // restart so the screen recording picks up the voice too
+    return true;
   }
 
   async function shareScreen() {
@@ -239,35 +349,30 @@ export default function ExamPage() {
       if (streamRef.current !== stream) return;
       setShared(false);
       setRecording(false);
+      stopRecorder('screen');
       actions.current.violate('screen_share_stopped');
     });
-    startRecorder(stream);
+    startRecorder('screen');
     setShared(true);
     return true;
   }
 
   async function stopMedia() {
-    clearTimeout(rotateTimerRef.current);
-    const cur = recRef.current;
-    if (cur) {
-      if (cur.rec.state !== 'inactive') {
-        try {
-          cur.rec.stop();
-        } catch {}
-      }
-      await Promise.race([cur.stopped, sleep(4000)]);
+    await Promise.all([stopRecorder('screen'), stopRecorder('camera')]);
+    for (const ref of [streamRef, camStreamRef]) {
+      ref.current?.getTracks().forEach((t) => t.stop());
+      ref.current = null;
     }
-    const st = streamRef.current;
-    streamRef.current = null;
-    st?.getTracks().forEach((t) => t.stop());
     setRecording(false);
+    setCamOn(false);
   }
 
   // ---------- start ----------
   async function begin() {
     setSetupError('');
     if (!streamActive()) return setSetupError('Share your entire screen first (step 1).');
-    if (!consent) return setSetupError('Please accept the screen-recording consent (step 2).');
+    if (camRequired() && !camActive()) return setSetupError('Turn on your camera and microphone first (step 2).');
+    if (!consent) return setSetupError('Please accept the recording consent (step 3).');
     if (!(await enterFullscreen())) return setSetupError('Full-screen mode is required. Please allow it and try again.');
     setBusy(true);
     try {
@@ -343,6 +448,7 @@ export default function ExamPage() {
     const text = reason.trim();
     if (text.length < 5) return setOverlayError('Please type a reason (at least 5 characters).');
     if (!streamActive()) return setOverlayError('Share your entire screen again first.');
+    if (camRequired() && !camActive()) return setOverlayError('Turn your camera and microphone back on first.');
     if (!(await enterFullscreen())) return setOverlayError('Could not enter full-screen. Click the button again.');
     api(`/api/attempt/${id}/reason`, { index: violationIndexRef.current, reason: text }).catch(() => {});
     overlayOpenRef.current = false;
@@ -391,7 +497,7 @@ export default function ExamPage() {
 
     // Earlier parts were uploaded during the test; wait for the last one(s).
     if (pendingUploadsRef.current > 0) {
-      setFinishMsg('Uploading the last part of your screen recording… please keep this tab open.');
+      setFinishMsg('Uploading the last part of your recording… please keep this tab open.');
       setUploadPct(0);
       await uploadQueueRef.current;
     }
@@ -537,8 +643,14 @@ export default function ExamPage() {
         <div className="card">
           <h3>Rules</h3>
           <ul className="rules">
-            <li>Your <b>entire screen is shared and recorded</b> for the whole test.</li>
-            <li>The test runs in <b>full-screen</b>. Leaving full-screen, switching tabs/windows or stopping screen sharing is a <b>warning</b>.</li>
+            <li>
+              Your <b>entire screen</b>
+              {info.requireCamera && <>, <b>camera</b> and <b>microphone (voice)</b></>} are recorded for the whole test.
+            </li>
+            <li>
+              The test runs in <b>full-screen</b>. Leaving full-screen, switching tabs/windows, stopping screen sharing
+              {info.requireCamera && ' or turning off the camera/microphone'} is a <b>warning</b>.
+            </li>
             <li>After each warning you have <b>{REASON_SECONDS} seconds</b> to type a reason and return, otherwise the test is submitted automatically.</li>
             <li>
               You get <b>{info.maxViolations}</b> warning{info.maxViolations === 1 ? '' : 's'}. The next one submits the test automatically.
@@ -562,33 +674,52 @@ export default function ExamPage() {
                 )}
               </div>
             </li>
+            {info.requireCamera && (
+              <li>
+                <span className={`num ${camOn ? 'done' : ''}`}>{camOn ? '✓' : 2}</span>
+                <div className="grow">
+                  <b>Turn on your camera and microphone</b>
+                  <p className="small muted">Your face must be visible and your voice is recorded. Click <b>Allow</b> when the browser asks.</p>
+                  {camOn ? (
+                    <div className="row" style={{ alignItems: 'flex-start' }}>
+                      <video ref={camPreviewRef} className="cam-preview" autoPlay muted playsInline />
+                      <div className="grow">
+                        <div className="small muted">Microphone — say something:</div>
+                        <div className="progress"><div style={{ width: `${micLevel}%`, background: 'var(--ok)', transition: 'none' }} /></div>
+                      </div>
+                    </div>
+                  ) : (
+                    <button className="btn" onClick={enableCamera}>Turn on camera & microphone</button>
+                  )}
+                </div>
+              </li>
+            )}
             <li>
-              <span className={`num ${consent && (recording || (shared && !info.recordingEnabled)) ? 'done' : ''}`}>
-                {consent && (recording || (shared && !info.recordingEnabled)) ? '✓' : 2}
-              </span>
+              <span className={`num ${consent ? 'done' : ''}`}>{consent ? '✓' : info.requireCamera ? 3 : 2}</span>
               <div className="grow">
-                <b>Screen recording</b>
+                <b>Recording consent</b>
                 <p className="small muted">
-                  {recording ? (
+                  {!info.recordingEnabled ? (
+                    'You are monitored live during this test.'
+                  ) : recording ? (
                     <span className="rec on">Recording is on</span>
-                  ) : shared ? (
-                    'Your screen is being monitored for this test.'
                   ) : (
                     'Recording starts automatically once you share your screen.'
                   )}
                 </p>
                 <label className="row small">
                   <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-                  I agree that my screen is recorded and shared with the interviewer for this assessment.
+                  I agree that my screen{info.requireCamera ? ', camera and voice are' : ' is'} recorded and shared with the
+                  interviewer for this assessment.
                 </label>
               </div>
             </li>
             <li>
-              <span className="num">3</span>
+              <span className="num">{info.requireCamera ? 4 : 3}</span>
               <div className="grow">
                 <b>Enter full-screen and start</b>
                 <p className="small muted">The timer starts when you click the button.</p>
-                <button className="btn lg" onClick={begin} disabled={busy || !shared || !consent}>
+                <button className="btn lg" onClick={begin} disabled={busy || !shared || !consent || (info.requireCamera && !camOn)}>
                   {busy ? 'Starting…' : info.startedAt ? 'Re-enter full-screen & continue' : 'Enter full-screen & start test'}
                 </button>
               </div>
@@ -662,6 +793,12 @@ export default function ExamPage() {
         </main>
       </div>
 
+      {info.requireCamera && (
+        <div className={`self-view ${camOn ? '' : 'off'}`}>
+          {camOn ? <video ref={selfViewRef} autoPlay muted playsInline /> : <span>Camera off</span>}
+        </div>
+      )}
+
       {confirmOpen && !overlay && (
         <div className="overlay">
           <div className="modal">
@@ -704,6 +841,12 @@ export default function ExamPage() {
                   <div className="alert warn">
                     Screen sharing stopped.{' '}
                     <button className="btn sm" onClick={shareScreen}>Share entire screen again</button>
+                  </div>
+                )}
+                {info.requireCamera && !camOn && (
+                  <div className="alert warn">
+                    Camera / microphone is off.{' '}
+                    <button className="btn sm" onClick={enableCamera}>Turn camera & microphone back on</button>
                   </div>
                 )}
                 <label className="field">

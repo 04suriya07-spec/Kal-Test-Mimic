@@ -25,6 +25,7 @@ export const POST = route(async (req, { params }) => {
   attempt.recordings = attempt.recordings || [];
   if (!attempt.recordings.some((r) => r.url === input.url)) {
     attempt.recordings.push({
+      kind: input.kind === 'camera' ? 'camera' : 'screen',
       url: input.url,
       size: Number(input.size) || 0,
       startedAt: Number(input.startedAt) || Date.now(),
