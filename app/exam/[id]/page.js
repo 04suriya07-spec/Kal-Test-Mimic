@@ -942,7 +942,7 @@ export default function ExamPage() {
             </div>
           </div>
 
-          <button className="btn block lg" onClick={() => setConfirmOpen(true)}>Submit test</button>
+          <button className="btn block lg side-submit" onClick={() => setConfirmOpen(true)}>Submit test</button>
         </aside>
       </div>
 
